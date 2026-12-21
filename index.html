@@ -179,8 +179,8 @@ th:first-child,td:first-child{text-align:left}
 <script>
 // === 1. LOCKED CONFIG (SET ONCE BEFORE UPLOADING TO GITHUB PAGES) ===
 const LOCKED_SB = {
-  url: "https://YOUR_PROJECT_ID.supabase.co",
-  key: "YOUR_SUPABASE_ANON_KEY"
+  url: "https://qkjcviszzdptssvpguwc.supabase.co",
+  key: "sb_publishable_J0Z4b7NoP3VuDKdbC0WeIg_OQAlpnLQ"
 };
 const SUPERVISOR_PIN = "1234";
 const ADMIN_PASS = "admin2026";
@@ -205,7 +205,7 @@ const vatOf=g=>(Number(g)||0)*state.rate/(100+state.rate);
 const saveLocal=()=>localStorage.setItem(STORE_KEY,JSON.stringify(state));
 
 function hasValidSb(){
-  return LOCKED_SB.url && !LOCKED_SB.url.includes("YOUR_PROJECT_ID") && LOCKED_SB.key && !LOCKED_SB.key.includes("YOUR_SUPABASE_ANON_KEY");
+  return Boolean(LOCKED_SB.url && LOCKED_SB.key && !LOCKED_SB.url.includes("YOUR_PROJECT_ID"));
 }
 
 function setRole(next){
@@ -216,7 +216,6 @@ function setRole(next){
   $("adminPanel").style.display=role==="admin"?"block":"none";
 }
 
-// Strict separate checks: Supervisor PIN does NOT unlock Admin, and Admin Login does NOT auto-grant Supervisor write access unless explicitly checked
 function requireSupervisor(){
   if(role==="supervisor"||role==="admin") return true;
   const pin=prompt("Enter Supervisor PIN:");
@@ -328,7 +327,7 @@ $("ssave").onclick=async()=>{
   const rec={date:$("sd").value,amounts};
   state.sales[rec.date]=rec; saveLocal(); renderReport();
   $("smsg").textContent="Saved locally ✓";
-  if(hasValidSb()){try{await sbReq("ledger_sales","POST",rec);$("smsg").textContent="Saved & synced ✓"}catch(e){}}
+  if(hasValidSb()){try{await sbReq("ledger_sales","POST",rec);$("smsg").textContent="Saved & synced ✓"}catch(e){$("smsg").textContent="Saved locally; cloud error: "+e.message}}
 };
 
 $("toggleNewVendor").onclick=()=>{const b=$("newVendorBox");b.style.display=b.style.display==="none"?"block":"none"};
@@ -348,7 +347,7 @@ $("padd").onclick=async()=>{
   const p={id:"p"+Date.now().toString(36),date:$("pd").value,vendor:vd.name,vendorId:vd.id,vat:vd.vat||"",bill:$("pb").value.trim(),amount:amt};
   state.purchases.push(p); saveLocal(); renderPurch(); renderReport();
   $("pb").value=$("pa").value=""; $("pmsg").textContent="Added ✓";
-  if(hasValidSb()){try{await sbReq("ledger_purchases","POST",{id:p.id,date:p.date,vendor:p.vendor,vendor_id:p.vendorId,vat:p.vat,bill:p.bill,amount:p.amount})}catch(e){}}
+  if(hasValidSb()){try{await sbReq("ledger_purchases","POST",{id:p.id,date:p.date,vendor:p.vendor,vendor_id:p.vendorId,vat:p.vat,bill:p.bill,amount:p.amount})}catch(e){$("pmsg").textContent="Added locally; cloud error: "+e.message}}
 };
 
 function renderPurch(){
