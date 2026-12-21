@@ -146,7 +146,6 @@ th:first-child,td:first-child{text-align:left}
 <section id="c">
   <div class="card" id="adminLockCard">
     <b>Admin Access Required</b>
-    <p class="msg">Shop details, VAT rate, sale types, cache reset, and locked Supabase credentials require Admin Login.</p>
     <button class="btn" id="openAdminBtn">Unlock with Admin Password</button>
   </div>
 
@@ -177,7 +176,6 @@ th:first-child,td:first-child{text-align:left}
 </main>
 
 <script>
-// === 1. LOCKED CONFIG (SET ONCE BEFORE UPLOADING TO GITHUB PAGES) ===
 const LOCKED_SB = {
   url: "https://qkjcviszzdptssvpguwc.supabase.co",
   key: "sb_publishable_J0Z4b7NoP3VuDKdbC0WeIg_OQAlpnLQ"
@@ -199,14 +197,11 @@ const defaultState=()=>({
   sales:{},purchases:[],vendors:[]
 });
 
-let role="viewer"; // strictly "viewer" | "supervisor" | "admin"
+let role="viewer";
 let state=JSON.parse(localStorage.getItem(STORE_KEY)||"null")||defaultState();
 const vatOf=g=>(Number(g)||0)*state.rate/(100+state.rate);
 const saveLocal=()=>localStorage.setItem(STORE_KEY,JSON.stringify(state));
-
-function hasValidSb(){
-  return Boolean(LOCKED_SB.url && LOCKED_SB.key && !LOCKED_SB.url.includes("YOUR_PROJECT_ID"));
-}
+const hasValidSb=()=>Boolean(LOCKED_SB.url && LOCKED_SB.key);
 
 function setRole(next){
   role=next;
@@ -219,23 +214,15 @@ function setRole(next){
 function requireSupervisor(){
   if(role==="supervisor"||role==="admin") return true;
   const pin=prompt("Enter Supervisor PIN:");
-  if(pin===SUPERVISOR_PIN){
-    setRole("supervisor");
-    return true;
-  }
-  alert("Invalid Supervisor PIN");
-  return false;
+  if(pin===SUPERVISOR_PIN){setRole("supervisor");return true}
+  alert("Invalid Supervisor PIN");return false;
 }
 
 function requireAdmin(){
   if(role==="admin") return true;
   const pw=prompt("Enter Admin Password:");
-  if(pw===ADMIN_PASS){
-    setRole("admin");
-    return true;
-  }
-  alert("Invalid Admin Password");
-  return false;
+  if(pw===ADMIN_PASS){setRole("admin");return true}
+  alert("Invalid Admin Password");return false;
 }
 
 $("supLoginBtn").onclick=()=>requireSupervisor();
@@ -255,7 +242,7 @@ async function sbReq(table,method="GET",body=null,query=""){
     },
     body:body?JSON.stringify(body):null
   });
-  if(!res.ok) throw new Error(await res.text());
+  if(!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   return method==="GET"?res.json():true;
 }
 
@@ -278,24 +265,27 @@ async function pullFromCloud(silent=false){
     if(Array.isArray(sls)){state.sales={};sls.forEach(x=>{state.sales[x.date]={date:x.date,amounts:x.amounts||{}}})}
     saveLocal();
     $("syncBadge").textContent="Cloud Synced";
-    if(!silent) $("sbMsg").textContent="Pulled latest data from Supabase ✓";
+    if(!silent) $("sbMsg").textContent="Pulled ✓";
     buildSaleForm();buildCfg();renderAll();
   }catch(e){
-    $("syncBadge").textContent="Offline / Error";
+    $("syncBadge").textContent="Sync Error";
     if(!silent) $("sbMsg").textContent="Pull error: "+e.message;
   }
 }
 
 async function pushAllToCloud(){
-  if(!hasValidSb()){$("sbMsg").textContent="Set LOCKED_SB first";return}
+  if(!hasValidSb()) return;
   try{
     await sbReq("ledger_config","POST",{id:"main",cats:state.cats,rate:state.rate,shop_name_en:state.shop.nameEn,shop_name_ar:state.shop.nameAr,vat_no:state.shop.vat,cr_no:state.shop.cr,phone:state.shop.phone,address:state.shop.addr});
     for(const v of state.vendors) await sbReq("ledger_vendors","POST",v);
     for(const p of state.purchases) await sbReq("ledger_purchases","POST",{id:p.id,date:p.date,vendor:p.vendor,vendor_id:p.vendorId||null,vat:p.vat||"",bill:p.bill||"",amount:p.amount});
     for(const s of Object.values(state.sales)) await sbReq("ledger_sales","POST",{date:s.date,amounts:s.amounts||{}});
     $("syncBadge").textContent="Cloud Synced";
-    $("sbMsg").textContent="Pushed local cache to Supabase ✓";
-  }catch(e){$("sbMsg").textContent="Push error: "+e.message}
+    $("sbMsg").textContent="Pushed ✓";
+  }catch(e){
+    $("syncBadge").textContent="Sync Error";
+    $("sbMsg").textContent="Push error: "+e.message;
+  }
 }
 
 document.querySelectorAll("#nav button").forEach(b=>b.onclick=()=>{
@@ -326,8 +316,8 @@ $("ssave").onclick=async()=>{
   $("sf").querySelectorAll("input").forEach(i=>{if(i.value!=="")amounts[i.dataset.id]=Number(i.value)||0});
   const rec={date:$("sd").value,amounts};
   state.sales[rec.date]=rec; saveLocal(); renderReport();
-  $("smsg").textContent="Saved locally ✓";
-  if(hasValidSb()){try{await sbReq("ledger_sales","POST",rec);$("smsg").textContent="Saved & synced ✓"}catch(e){$("smsg").textContent="Saved locally; cloud error: "+e.message}}
+  try{await sbReq("ledger_sales","POST",rec);$("smsg").textContent="Saved & synced ✓";$("syncBadge").textContent="Cloud Synced"}
+  catch(e){$("smsg").textContent="Cloud failed: "+e.message;$("syncBadge").textContent="Sync Error"}
 };
 
 $("toggleNewVendor").onclick=()=>{const b=$("newVendorBox");b.style.display=b.style.display==="none"?"block":"none"};
@@ -337,7 +327,8 @@ $("qvsave").onclick=async()=>{
   const v={id:"v"+Date.now().toString(36),name,vat:$("qvv").value.trim(),phone:"",addr:""};
   state.vendors.push(v); saveLocal(); renderVendors(); $("pv").value=v.id; renderVendors();
   $("qvn").value=$("qvv").value=""; $("newVendorBox").style.display="none";
-  if(hasValidSb()){try{await sbReq("ledger_vendors","POST",v)}catch(e){}}
+  try{await sbReq("ledger_vendors","POST",v);$("syncBadge").textContent="Cloud Synced"}
+  catch(e){$("pmsg").textContent="Cloud failed: "+e.message;$("syncBadge").textContent="Sync Error"}
 };
 
 $("padd").onclick=async()=>{
@@ -346,8 +337,9 @@ $("padd").onclick=async()=>{
   if(!vd||!amt){$("pmsg").textContent="Select vendor and enter amount";return}
   const p={id:"p"+Date.now().toString(36),date:$("pd").value,vendor:vd.name,vendorId:vd.id,vat:vd.vat||"",bill:$("pb").value.trim(),amount:amt};
   state.purchases.push(p); saveLocal(); renderPurch(); renderReport();
-  $("pb").value=$("pa").value=""; $("pmsg").textContent="Added ✓";
-  if(hasValidSb()){try{await sbReq("ledger_purchases","POST",{id:p.id,date:p.date,vendor:p.vendor,vendor_id:p.vendorId,vat:p.vat,bill:p.bill,amount:p.amount})}catch(e){$("pmsg").textContent="Added locally; cloud error: "+e.message}}
+  $("pb").value=$("pa").value="";
+  try{await sbReq("ledger_purchases","POST",{id:p.id,date:p.date,vendor:p.vendor,vendor_id:p.vendorId,vat:p.vat,bill:p.bill,amount:p.amount});$("pmsg").textContent="Added & synced ✓";$("syncBadge").textContent="Cloud Synced"}
+  catch(e){$("pmsg").textContent="Cloud failed: "+e.message;$("syncBadge").textContent="Sync Error"}
 };
 
 function renderPurch(){
@@ -358,7 +350,8 @@ function renderPurch(){
   $("pl").querySelectorAll(".x").forEach(b=>b.onclick=async()=>{
     if(!requireSupervisor()) return;
     state.purchases=state.purchases.filter(x=>x.id!==b.dataset.id); saveLocal(); renderPurch(); renderReport();
-    if(hasValidSb()){try{await sbReq("ledger_purchases","DELETE",null,`?id=eq.${encodeURIComponent(b.dataset.id)}`)}catch(e){}}
+    try{await sbReq("ledger_purchases","DELETE",null,`?id=eq.${encodeURIComponent(b.dataset.id)}`)}
+    catch(e){$("pmsg").textContent="Delete failed: "+e.message}
   });
 }
 
@@ -367,8 +360,9 @@ $("vadd").onclick=async()=>{
   const n=$("vn").value.trim(); if(!n){$("vmsg").textContent="Enter vendor name";return}
   const v={id:"v"+Date.now().toString(36),name:n,vat:$("vv").value.trim(),phone:$("vp").value.trim(),addr:$("va").value.trim()};
   state.vendors.push(v); saveLocal(); renderVendors();
-  $("vn").value=$("vv").value=$("vp").value=$("va").value=""; $("vmsg").textContent="Added ✓";
-  if(hasValidSb()){try{await sbReq("ledger_vendors","POST",v)}catch(e){}}
+  $("vn").value=$("vv").value=$("vp").value=$("va").value="";
+  try{await sbReq("ledger_vendors","POST",v);$("vmsg").textContent="Added & synced ✓";$("syncBadge").textContent="Cloud Synced"}
+  catch(e){$("vmsg").textContent="Cloud failed: "+e.message;$("syncBadge").textContent="Sync Error"}
 };
 
 function renderVendors(){
@@ -383,7 +377,8 @@ function renderVendors(){
   $("vl").querySelectorAll(".vx").forEach(b=>b.onclick=async()=>{
     if(!requireSupervisor()) return;
     state.vendors=state.vendors.filter(x=>x.id!==b.dataset.id); saveLocal(); renderVendors();
-    if(hasValidSb()){try{await sbReq("ledger_vendors","DELETE",null,`?id=eq.${encodeURIComponent(b.dataset.id)}`)}catch(e){}}
+    try{await sbReq("ledger_vendors","DELETE",null,`?id=eq.${encodeURIComponent(b.dataset.id)}`)}
+    catch(e){$("vmsg").textContent="Delete failed: "+e.message}
   });
 }
 
@@ -433,7 +428,7 @@ function buildCfg(){
   $("shopPhone").value=state.shop.phone||"";
   $("shopAddr").value=state.shop.addr||"";
   $("rate").value=state.rate;
-  $("lockedSbInfo").textContent=hasValidSb()?`Locked URL: ${LOCKED_SB.url} · Key: ••••••••`:"Not configured yet in LOCKED_SB";
+  $("lockedSbInfo").textContent=`Locked URL: ${LOCKED_SB.url} · Key: ••••••••`;
   $("cf").innerHTML=state.cats.map(c=>`<div class="row" style="margin-top:6px"><input type="text" class="cn" data-id="${esc(c.id)}" value="${esc(c.name)}"><label style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" class="ck" data-id="${esc(c.id)}" ${c.inReport?"checked":""}>In report</label></div>`).join("");
 }
 $("csave").onclick=async()=>{
@@ -449,15 +444,11 @@ $("pullNowBtn").onclick=()=>{if(requireAdmin()) pullFromCloud(false)};
 $("pushNowBtn").onclick=()=>{if(requireAdmin()) pushAllToCloud()};
 $("clearCacheBtn").onclick=async()=>{
   if(!requireAdmin()) return;
-  if(!confirm("Clear local browser cache for this ledger and re-pull from Supabase?")) return;
+  if(!confirm("Clear local browser cache and re-pull from Supabase?")) return;
   localStorage.removeItem(STORE_KEY);
   state=defaultState();
   buildSaleForm();buildCfg();renderAll();
-  if(hasValidSb()){
-    await pullFromCloud(false);
-  }else{
-    $("sbMsg").textContent="Local cache cleared. Configure LOCKED_SB to pull from cloud.";
-  }
+  if(hasValidSb()) await pullFromCloud(false);
 };
 
 function renderAll(){fillSale();renderVendors();renderPurch();renderReport()}
