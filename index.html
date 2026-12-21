@@ -21,6 +21,7 @@ select,input{width:100%;padding:9px 10px;border:1px solid var(--bd);border-radiu
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>*{flex:1;min-width:120px}
 .btn{padding:10px 14px;border:0;border-radius:10px;background:var(--ac);color:#fff;font:inherit;width:100%;margin-top:8px;cursor:pointer}
 .btn.s{background:var(--ac2);color:var(--ac)}
+.btn.d{background:var(--dn);color:#fff}
 .btn.sm{width:auto;margin-top:0;padding:9px 12px}
 .tot{font-size:19px;font-weight:700;color:var(--ac)}
 .item{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd)}
@@ -145,7 +146,7 @@ th:first-child,td:first-child{text-align:left}
 <section id="c">
   <div class="card" id="adminLockCard">
     <b>Admin Access Required</b>
-    <p class="msg">Shop details, VAT rate, sale types, and Supabase database lock are protected. Supervisors and staff cannot edit Supabase URL or API Key.</p>
+    <p class="msg">Shop details, VAT rate, sale types, cache reset, and locked Supabase credentials require Admin Login.</p>
     <button class="btn" id="openAdminBtn">Unlock with Admin Password</button>
   </div>
 
@@ -164,10 +165,12 @@ th:first-child,td:first-child{text-align:left}
 
     <hr style="border:0;border-top:1px solid var(--bd);margin:14px 0">
     <b>Locked Supabase Config (Admin Only)</b>
-    <p class="msg">URL & Anon Key are locked in code so devices cannot overwrite them. Use this only if you want a temporary browser override for testing.</p>
     <div class="msg" id="lockedSbInfo"></div>
-    <button class="btn s" id="pullNowBtn">Pull Latest from Cloud</button>
-    <button class="btn s" id="pushNowBtn">Push Local Cache to Cloud</button>
+    <div class="row">
+      <button class="btn s" id="pullNowBtn">Pull Latest from Cloud</button>
+      <button class="btn s" id="pushNowBtn">Push Local Cache to Cloud</button>
+    </div>
+    <button class="btn d" id="clearCacheBtn">Clear Stale Local Cache & Re-pull</button>
     <div class="msg" id="sbMsg"></div>
   </div>
 </section>
@@ -189,13 +192,15 @@ const iso=d=>{const z=new Date(d.getTime()-d.getTimezoneOffset()*6e4);return z.t
 const today=iso(new Date());
 
 const STORE_KEY="daily_ledger_locked_v1";
-let role="viewer"; // "viewer" | "supervisor" | "admin"
-let state=JSON.parse(localStorage.getItem(STORE_KEY)||"null")||{
+const defaultState=()=>({
   cats:[{id:"c1",name:"Cash sale",inReport:true},{id:"c2",name:"Liquor sale",inReport:false}],
   rate:15,
   shop:{nameEn:"AL ROGHAMA SUPERMARKET",nameAr:"سوبر ماركت الروغامة",vat:"",cr:"",phone:"",addr:""},
   sales:{},purchases:[],vendors:[]
-};
+});
+
+let role="viewer"; // strictly "viewer" | "supervisor" | "admin"
+let state=JSON.parse(localStorage.getItem(STORE_KEY)||"null")||defaultState();
 const vatOf=g=>(Number(g)||0)*state.rate/(100+state.rate);
 const saveLocal=()=>localStorage.setItem(STORE_KEY,JSON.stringify(state));
 
@@ -211,21 +216,25 @@ function setRole(next){
   $("adminPanel").style.display=role==="admin"?"block":"none";
 }
 
+// Strict separate checks: Supervisor PIN does NOT unlock Admin, and Admin Login does NOT auto-grant Supervisor write access unless explicitly checked
 function requireSupervisor(){
   if(role==="supervisor"||role==="admin") return true;
   const pin=prompt("Enter Supervisor PIN:");
-  if(pin===SUPERVISOR_PIN || pin===ADMIN_PASS){
-    setRole(pin===ADMIN_PASS?"admin":"supervisor");
+  if(pin===SUPERVISOR_PIN){
+    setRole("supervisor");
     return true;
   }
-  alert("Invalid PIN");
+  alert("Invalid Supervisor PIN");
   return false;
 }
 
 function requireAdmin(){
   if(role==="admin") return true;
   const pw=prompt("Enter Admin Password:");
-  if(pw===ADMIN_PASS){ setRole("admin"); return true; }
+  if(pw===ADMIN_PASS){
+    setRole("admin");
+    return true;
+  }
   alert("Invalid Admin Password");
   return false;
 }
@@ -251,7 +260,7 @@ async function sbReq(table,method="GET",body=null,query=""){
   return method==="GET"?res.json():true;
 }
 
-async function pullFromCloud(){
+async function pullFromCloud(silent=false){
   if(!hasValidSb()){$("syncBadge").textContent="Config Needed";return}
   try{
     const [cfg,vnd,pur,sls]=await Promise.all([
@@ -270,11 +279,11 @@ async function pullFromCloud(){
     if(Array.isArray(sls)){state.sales={};sls.forEach(x=>{state.sales[x.date]={date:x.date,amounts:x.amounts||{}}})}
     saveLocal();
     $("syncBadge").textContent="Cloud Synced";
-    $("sbMsg").textContent="Pulled latest data ✓";
+    if(!silent) $("sbMsg").textContent="Pulled latest data from Supabase ✓";
     buildSaleForm();buildCfg();renderAll();
   }catch(e){
     $("syncBadge").textContent="Offline / Error";
-    $("sbMsg").textContent="Pull error: "+e.message;
+    if(!silent) $("sbMsg").textContent="Pull error: "+e.message;
   }
 }
 
@@ -286,7 +295,7 @@ async function pushAllToCloud(){
     for(const p of state.purchases) await sbReq("ledger_purchases","POST",{id:p.id,date:p.date,vendor:p.vendor,vendor_id:p.vendorId||null,vat:p.vat||"",bill:p.bill||"",amount:p.amount});
     for(const s of Object.values(state.sales)) await sbReq("ledger_sales","POST",{date:s.date,amounts:s.amounts||{}});
     $("syncBadge").textContent="Cloud Synced";
-    $("sbMsg").textContent="Pushed to Supabase ✓";
+    $("sbMsg").textContent="Pushed local cache to Supabase ✓";
   }catch(e){$("sbMsg").textContent="Push error: "+e.message}
 }
 
@@ -437,13 +446,31 @@ $("csave").onclick=async()=>{
   $("cmsg").textContent="Saved ✓";
   if(hasValidSb()) await pushAllToCloud();
 };
-$("pullNowBtn").onclick=()=>{if(requireAdmin()) pullFromCloud()};
+$("pullNowBtn").onclick=()=>{if(requireAdmin()) pullFromCloud(false)};
 $("pushNowBtn").onclick=()=>{if(requireAdmin()) pushAllToCloud()};
+$("clearCacheBtn").onclick=async()=>{
+  if(!requireAdmin()) return;
+  if(!confirm("Clear local browser cache for this ledger and re-pull from Supabase?")) return;
+  localStorage.removeItem(STORE_KEY);
+  state=defaultState();
+  buildSaleForm();buildCfg();renderAll();
+  if(hasValidSb()){
+    await pullFromCloud(false);
+  }else{
+    $("sbMsg").textContent="Local cache cleared. Configure LOCKED_SB to pull from cloud.";
+  }
+};
 
 function renderAll(){fillSale();renderVendors();renderPurch();renderReport()}
 setRole("viewer");
 buildSaleForm();buildCfg();renderAll();
-pullFromCloud();
+pullFromCloud(true);
+
+setInterval(()=>{
+  const active=document.activeElement;
+  const typing=active && (active.tagName==="INPUT"||active.tagName==="SELECT"||active.tagName==="TEXTAREA");
+  if(!typing && hasValidSb()) pullFromCloud(true);
+},20000);
 </script>
 </body>
 </html>
